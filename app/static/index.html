@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PlainLabs — Patient-Friendly Lab Report Explainer</title>
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <header class="topbar no-print">
+      <div class="container topbar-inner">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 28 28" width="26" height="26" fill="none">
+              <rect x="2" y="2" width="24" height="24" rx="7" fill="#0F766E" />
+              <path d="M9 14h10M14 9v10" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round" />
+            </svg>
+          </div>
+          <div>
+            <h1 class="brand-name">PlainLabs</h1>
+            <p class="brand-tagline" data-i18n="tagline">Understand your routine lab report in plain language</p>
+          </div>
+        </div>
+
+        <div class="topbar-controls">
+          <button
+            type="button"
+            id="privacyOpenBtn"
+            class="pill-btn pill-privacy"
+            title="View privacy policy and data deletion"
+          >
+            <span class="dot-green" aria-hidden="true"></span>
+            <span data-i18n="privacyPill">Privacy: Zero Server Storage</span>
+          </button>
+
+          <div class="lang-switch" role="group" aria-label="Language selector">
+            <button type="button" class="lang-btn active" data-lang="en">English</button>
+            <button type="button" class="lang-btn" data-lang="es">Español</button>
+            <button type="button" class="lang-btn" data-lang="hi">हिन्दी</button>
+          </div>
+
+          <div class="tts-controls" id="ttsToolbar">
+            <select id="ttsRate" aria-label="Speech speed" title="Voice speed">
+              <option value="0.85">0.85x</option>
+              <option value="1" selected>1.0x</option>
+              <option value="1.15">1.15x</option>
+            </select>
+            <button type="button" id="ttsStopBtn" class="btn-ghost-sm hidden" data-i18n="stopVoice">
+              Stop Voice
+            </button>
+          </div>
+
+          <button type="button" id="deleteAllBtn" class="btn-danger-outline" data-i18n="deleteAllBtn">
+            Delete All Data
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main class="container main-content">
+      <!-- Prominent Safety & Medical Disclaimer -->
+      <section class="safety-banner" role="note" aria-label="Medical disclaimer">
+        <div class="safety-icon" aria-hidden="true">!</div>
+        <div>
+          <strong data-i18n="safetyTitle">Educational Information Only — Not Medical Advice</strong>
+          <p data-i18n="safetyBody">
+            PlainLabs explains lab terminology and helps you prepare questions for your appointment. It does not diagnose conditions, prescribe medicines, recommend treatments, or advise ignoring any result. Always discuss abnormal or concerning results with a qualified healthcare professional.
+          </p>
+        </div>
+      </section>
+
+      <!-- Navigation Tabs -->
+      <nav class="tabs no-print" role="tablist" aria-label="PlainLabs workflow">
+        <button type="button" class="tab-btn active" data-tab="input" role="tab" aria-selected="true" data-i18n="tabInput">
+          1. Enter or Upload Report
+        </button>
+        <button type="button" class="tab-btn" data-tab="results" role="tab" aria-selected="false" data-i18n="tabResults">
+          2. Plain-Language Explanation
+        </button>
+        <button type="button" class="tab-btn" data-tab="compare" role="tab" aria-selected="false" data-i18n="tabCompare">
+          3. Compare Two Dates
+        </button>
+      </nav>
+
+      <!-- TAB 1: INPUT & UPLOAD -->
+      <section id="panel-input" class="tab-panel active">
+        <div class="card upload-card">
+          <div class="card-head-row">
+            <div>
+              <h2 data-i18n="uploadHeading">Upload a Lab Report (PDF, Image, or Text)</h2>
+              <p class="muted" data-i18n="uploadHint">
+                Drop a PDF or image here, or browse from your device. Files are parsed in memory and never stored.
+              </p>
+            </div>
+            <div class="sample-pdf-links">
+              <a href="/api/sample-pdf/routine_blood_panel" class="btn-link" download data-i18n="downloadSamplePdf1">
+                Download Sample PDF (Routine Panel)
+              </a>
+              <a href="/api/sample-pdf/thyroid_energy_panel" class="btn-link" download data-i18n="downloadSamplePdf2">
+                Download Sample PDF (Thyroid & Iron)
+              </a>
+            </div>
+          </div>
+
+          <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="Upload PDF or image lab report">
+            <input type="file" id="fileInput" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.csv" hidden />
+            <div class="drop-zone-inner">
+              <div class="upload-badge" aria-hidden="true">PDF / IMG</div>
+              <div class="drop-actions">
+                <button type="button" id="browseBtn" class="btn-secondary" data-i18n="browseFile">Choose File</button>
+                <button type="button" id="togglePasteBtn" class="btn-ghost" data-i18n="pasteTextBtn">Paste Report Text</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="pasteAreaWrap" class="paste-wrap hidden">
+            <p class="muted small" data-i18n="pasteModalHint">
+              Paste text copied from your patient portal (MyChart, email, or PDF) and click Extract Rows.
+            </p>
+            <textarea
+              id="pasteTextArea"
+              rows="5"
+              placeholder="Hemoglobin   13.4   g/dL   12.0 - 16.0&#10;Fasting Glucose   106 H   mg/dL   70 - 99&#10;LDL Cholesterol   138   mg/dL   < 100"
+            ></textarea>
+            <div class="row-actions">
+              <button type="button" id="extractTextBtn" class="btn-primary-sm" data-i18n="extractTextBtn">
+                Extract Rows from Text
+              </button>
+            </div>
+          </div>
+
+          <div id="uploadStatusBanner" class="status-notice hidden" role="status"></div>
+
+          <div class="presets-bar">
+            <span class="muted small" data-i18n="samplePresetsLabel">Or try an instant sample:</span>
+            <button type="button" class="chip-btn" data-sample="routine_blood_panel" data-i18n="sampleRoutine">
+              Load Routine Blood Panel
+            </button>
+            <button type="button" class="chip-btn" data-sample="thyroid_energy_panel" data-i18n="sampleThyroid">
+              Load Thyroid & Energy Panel
+            </button>
+          </div>
+        </div>
+
+        <!-- Workspace: Optional Side-by-Side Image Viewer + Editable Test Table -->
+        <div id="editorLayout" class="editor-layout">
+          <div id="imagePreviewCard" class="card image-preview-card hidden">
+            <div class="card-head-row">
+              <h3>Uploaded Report Image</h3>
+              <div class="zoom-controls">
+                <button type="button" id="zoomOutBtn" class="btn-ghost-sm">-</button>
+                <button type="button" id="zoomResetBtn" class="btn-ghost-sm">100%</button>
+                <button type="button" id="zoomInBtn" class="btn-ghost-sm">+</button>
+                <button type="button" id="removePreviewBtn" class="btn-ghost-sm">Hide</button>
+              </div>
+            </div>
+            <div class="image-scroll">
+              <img id="uploadedImageEl" alt="Uploaded laboratory report preview" />
+            </div>
+          </div>
+
+          <div class="card table-card">
+            <div class="card-head-row">
+              <div>
+                <h2 data-i18n="tableHeading">Review or Enter Test Values</h2>
+                <p class="muted" data-i18n="tableSub">
+                  Check extracted values against your original report, or enter rows manually. Use the reference range printed on your report.
+                </p>
+              </div>
+              <button type="button" id="clearRowsBtn" class="btn-ghost-sm" data-i18n="clearRowsBtn">Reset Table</button>
+            </div>
+
+            <div class="meta-fields">
+              <label>
+                <span data-i18n="reportTitleLabel">Report Label</span>
+                <input type="text" id="reportTitleInput" value="My Lab Report" maxlength="100" />
+              </label>
+              <label>
+                <span data-i18n="reportDateLabel">Report Date</span>
+                <input type="date" id="reportDateInput" />
+              </label>
+            </div>
+
+            <datalist id="testSuggestions"></datalist>
+
+            <div class="input-table-wrap">
+              <table class="entry-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="colTest">Test Name</th>
+                    <th data-i18n="colValue">Result</th>
+                    <th data-i18n="colUnit">Unit</th>
+                    <th data-i18n="colRange">Report Reference Range</th>
+                    <th aria-label="Actions"></th>
+                  </tr>
+                </thead>
+                <tbody id="entryTableBody"></tbody>
+              </table>
+            </div>
+
+            <div class="editor-footer">
+              <button type="button" id="addRowBtn" class="btn-secondary" data-i18n="addRowBtn">+ Add Another Test</button>
+              <button type="button" id="explainBtn" class="btn-primary" data-i18n="explainBtn">Explain My Report</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: EXPLANATION & QUESTIONS -->
+      <section id="panel-results" class="tab-panel hidden">
+        <div id="emptyResultsState" class="card empty-state">
+          <p data-i18n="noResultsYet">
+            Enter or upload a lab report in Tab 1, then click "Explain My Report" to see your plain-language summary.
+          </p>
+        </div>
+
+        <div id="resultsContent" class="hidden">
+          <!-- Summary Hero -->
+          <div class="card summary-hero">
+            <div class="summary-top">
+              <div>
+                <span class="eyebrow" data-i18n="summaryEyebrow">Patient-Friendly Summary</span>
+                <h2 id="summaryHeadline"></h2>
+                <p id="summaryDetails" class="summary-details"></p>
+                <p id="summaryMetaLine" class="muted small"></p>
+              </div>
+              <div class="summary-actions no-print">
+                <button type="button" id="listenSummaryBtn" class="btn-secondary">
+                  <span aria-hidden="true">🔊</span>
+                  <span data-i18n="listenSummary">Listen to Summary</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="kpi-strip">
+              <div class="kpi-box">
+                <span class="kpi-num" id="kpiTotal">0</span>
+                <span class="kpi-label" data-i18n="totalTests">Tests Reviewed</span>
+              </div>
+              <div class="kpi-box kpi-in">
+                <span class="kpi-num" id="kpiIn">0</span>
+                <span class="kpi-label" data-i18n="inRangeTests">Inside Range</span>
+              </div>
+              <div class="kpi-box kpi-out">
+                <span class="kpi-num" id="kpiOut">0</span>
+                <span class="kpi-label" data-i18n="outsideRangeTests">Outside Range</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Filter + Export Toolbar -->
+          <div class="toolbar-row no-print">
+            <div class="filter-pills" role="group" aria-label="Filter results">
+              <button type="button" class="filter-btn active" data-filter="all" data-i18n="filterAll">All Tests</button>
+              <button type="button" class="filter-btn" data-filter="outside" data-i18n="filterOutside">Outside Range First</button>
+              <button type="button" class="filter-btn" data-filter="in_range" data-i18n="filterInRange">Inside Range Only</button>
+              <input type="search" id="resultSearchInput" class="search-input" placeholder="Search tests..." />
+            </div>
+            <div class="export-actions">
+              <button type="button" id="exportPdfBtn" class="btn-primary-sm" data-i18n="exportPdfBtn">
+                Download PDF Summary
+              </button>
+              <button type="button" id="printBtn" class="btn-ghost-sm" data-i18n="printBtn">Print Handout</button>
+              <button type="button" id="copySummaryBtn" class="btn-ghost-sm" data-i18n="copyTextBtn">Copy Summary</button>
+            </div>
+          </div>
+
+          <!-- Readable Result Summary Table -->
+          <div class="card">
+            <h3 class="section-title" data-i18n="resultsTableTitle">Readable Result Summary</h3>
+            <div class="results-table-wrap">
+              <table class="results-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="thTest">Test</th>
+                    <th data-i18n="thResult">Your Result</th>
+                    <th data-i18n="thRange">Report Range</th>
+                    <th data-i18n="thVisual">Range Position</th>
+                    <th data-i18n="thStatus">Status</th>
+                  </tr>
+                </thead>
+                <tbody id="resultsTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Plain-Language Explanations Cards -->
+          <div class="section-block">
+            <h3 class="section-title" data-i18n="explanationsTitle">Plain-Language Explanations</h3>
+            <div id="explanationsGrid" class="explanations-grid"></div>
+          </div>
+
+          <!-- Questions for the Doctor -->
+          <div class="card questions-card">
+            <div class="card-head-row">
+              <div>
+                <h3 class="section-title" data-i18n="questionsTitle">Neutral Questions for Your Doctor</h3>
+                <p class="muted" data-i18n="questionsSub">
+                  Select the questions you want to bring to your appointment or add your own.
+                </p>
+              </div>
+              <button type="button" id="copyQuestionsBtn" class="btn-secondary no-print" data-i18n="copyQuestionsBtn">
+                Copy Checked Questions
+              </button>
+            </div>
+
+            <ul id="questionsList" class="questions-list"></ul>
+
+            <div class="custom-question-row no-print">
+              <input
+                type="text"
+                id="customQuestionInput"
+                placeholder="Add your own question for the doctor..."
+                maxlength="240"
+              />
+              <button type="button" id="addQuestionBtn" class="btn-secondary" data-i18n="addQuestionBtn">
+                Add Question
+              </button>
+            </div>
+
+            <div class="notes-block">
+              <label for="patientNotesInput" data-i18n="notesLabel">
+                Notes or symptoms to mention at your visit (included in PDF export if filled)
+              </label>
+              <textarea
+                id="patientNotesInput"
+                rows="3"
+                placeholder="Example: Have been feeling extra tired for 3 weeks; took test fasting at 8 AM."
+              ></textarea>
+            </div>
+          </div>
+
+          <!-- Plain-Language Medical Glossary -->
+          <div class="card">
+            <h3 class="section-title" data-i18n="glossaryTitle">Medical Terms in Plain Language</h3>
+            <div id="glossaryGrid" class="glossary-grid"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: COMPARE TWO REPORTS -->
+      <section id="panel-compare" class="tab-panel hidden">
+        <div class="card">
+          <div class="card-head-row">
+            <div>
+              <h2 data-i18n="compareTitle">Compare Two Reports from Different Dates</h2>
+              <p class="muted" data-i18n="compareSub">
+                Matches tests across two dates when names and units align. Warns automatically if units differ.
+              </p>
+            </div>
+            <div class="row-actions">
+              <button type="button" id="loadCompareSampleBtn" class="btn-secondary" data-i18n="loadCompareSample">
+                Load 2-Date Sample Comparison
+              </button>
+              <button type="button" id="copyTab1ToRecentBtn" class="btn-ghost" data-i18n="useCurrentAsRecent">
+                Copy Tab 1 into Recent Report
+              </button>
+            </div>
+          </div>
+
+          <div class="compare-inputs-grid">
+            <div class="compare-col">
+              <div class="compare-col-head">
+                <h3 data-i18n="earlierHeading">Earlier Report</h3>
+                <label class="btn-ghost-sm upload-mini">
+                  Upload PDF/TXT
+                  <input type="file" id="compareUploadEarlier" accept=".pdf,.txt,.csv" hidden />
+                </label>
+              </div>
+              <div class="meta-fields compact">
+                <input type="text" id="earlierLabelInput" value="Earlier Report" />
+                <input type="date" id="earlierDateInput" />
+              </div>
+              <div id="earlierRowsWrap" class="mini-rows"></div>
+              <button type="button" id="addEarlierRowBtn" class="btn-ghost-sm">+ Add Row</button>
+            </div>
+
+            <div class="compare-col">
+              <div class="compare-col-head">
+                <h3 data-i18n="recentHeading">More Recent Report</h3>
+                <label class="btn-ghost-sm upload-mini">
+                  Upload PDF/TXT
+                  <input type="file" id="compareUploadRecent" accept=".pdf,.txt,.csv" hidden />
+                </label>
+              </div>
+              <div class="meta-fields compact">
+                <input type="text" id="recentLabelInput" value="More Recent Report" />
+                <input type="date" id="recentDateInput" />
+              </div>
+              <div id="recentRowsWrap" class="mini-rows"></div>
+              <button type="button" id="addRecentRowBtn" class="btn-ghost-sm">+ Add Row</button>
+            </div>
+          </div>
+
+          <div class="editor-footer">
+            <span></span>
+            <button type="button" id="runCompareBtn" class="btn-primary" data-i18n="compareBtn">Compare Reports</button>
+          </div>
+        </div>
+
+        <div id="compareOutputCard" class="card hidden">
+          <h3 id="compareHeadline" class="section-title"></h3>
+          <div class="results-table-wrap">
+            <table class="results-table">
+              <thead>
+                <tr>
+                  <th>Test</th>
+                  <th>Earlier</th>
+                  <th>More Recent</th>
+                  <th>Change</th>
+                  <th>Notes</th>
+                </tr>
+              </thead>
+              <tbody id="compareTableBody"></tbody>
+            </table>
+          </div>
+          <div id="compareUnmatchedBox" class="muted small" style="margin-top: 12px;"></div>
+          <div id="compareQuestionsBox" style="margin-top: 16px;"></div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Privacy & Data Control Modal -->
+    <div id="privacyModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="privacyModalTitle">
+      <div class="modal-card">
+        <div class="card-head-row">
+          <h2 id="privacyModalTitle" data-i18n="privacyModalTitle">Privacy & Data Handling</h2>
+          <button type="button" id="closePrivacyBtn" class="btn-ghost-sm" aria-label="Close privacy dialog">✕</button>
+        </div>
+        <ul class="privacy-list">
+          <li data-i18n="privacyP1">
+            Ephemeral Processing Only: Uploaded PDFs and images are parsed strictly in memory (or a self-deleting temporary folder) and discarded immediately.
+          </li>
+          <li data-i18n="privacyP2">
+            Zero Server Database & Zero Third-Party AI: PlainLabs does not store your health reports on disk, does not maintain user accounts, and never sends your report to external cloud APIs.
+          </li>
+          <li data-i18n="privacyP3">
+            Browser-Only Session: Your entered values stay only in this open browser tab so you can export or compare them.
+          </li>
+        </ul>
+        <div class="modal-actions">
+          <button type="button" id="modalWipeBtn" class="btn-danger" data-i18n="privacyWipeBtn">
+            Clear & Delete All Data Now
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div id="toastEl" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <footer class="footer">
+      <div class="container footer-inner">
+        <p>PlainLabs — Patient & Caregiver Health Literacy Tool. Educational support only; never a substitute for clinical care.</p>
+      </div>
+    </footer>
+
+    <script type="module" src="/static/app.js"></script>
+  </body>
+</html>
