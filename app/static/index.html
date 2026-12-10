@@ -7,6 +7,9 @@
     <link rel="stylesheet" href="/static/styles.css" />
   </head>
   <body>
+    <a href="#main-content" class="skip-link" data-i18n="skipToContent">Skip to main content</a>
+    <div id="srAnnouncer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
     <header class="topbar no-print">
       <div class="container topbar-inner">
         <div class="brand">
@@ -34,9 +37,9 @@
           </button>
 
           <div class="lang-switch" role="group" aria-label="Language selector">
-            <button type="button" class="lang-btn active" data-lang="en">English</button>
-            <button type="button" class="lang-btn" data-lang="es">Español</button>
-            <button type="button" class="lang-btn" data-lang="hi">हिन्दी</button>
+            <button type="button" class="lang-btn active" data-lang="en" aria-pressed="true">English</button>
+            <button type="button" class="lang-btn" data-lang="es" aria-pressed="false">Español</button>
+            <button type="button" class="lang-btn" data-lang="hi" aria-pressed="false">हिन्दी</button>
           </div>
 
           <div class="tts-controls" id="ttsToolbar">
@@ -57,7 +60,7 @@
       </div>
     </header>
 
-    <main class="container main-content">
+    <main id="main-content" class="container main-content" tabindex="-1">
       <!-- Prominent Safety & Medical Disclaimer -->
       <section class="safety-banner" role="note" aria-label="Medical disclaimer">
         <div class="safety-icon" aria-hidden="true">!</div>
@@ -71,19 +74,48 @@
 
       <!-- Navigation Tabs -->
       <nav class="tabs no-print" role="tablist" aria-label="PlainLabs workflow">
-        <button type="button" class="tab-btn active" data-tab="input" role="tab" aria-selected="true" data-i18n="tabInput">
+        <button
+          type="button"
+          id="tab-input"
+          class="tab-btn active"
+          data-tab="input"
+          role="tab"
+          aria-selected="true"
+          aria-controls="panel-input"
+          data-i18n="tabInput"
+        >
           1. Enter or Upload Report
         </button>
-        <button type="button" class="tab-btn" data-tab="results" role="tab" aria-selected="false" data-i18n="tabResults">
+        <button
+          type="button"
+          id="tab-results"
+          class="tab-btn"
+          data-tab="results"
+          role="tab"
+          aria-selected="false"
+          aria-controls="panel-results"
+          tabindex="-1"
+          data-i18n="tabResults"
+        >
           2. Plain-Language Explanation
         </button>
-        <button type="button" class="tab-btn" data-tab="compare" role="tab" aria-selected="false" data-i18n="tabCompare">
+        <button
+          type="button"
+          id="tab-compare"
+          class="tab-btn"
+          data-tab="compare"
+          role="tab"
+          aria-selected="false"
+          aria-controls="panel-compare"
+          tabindex="-1"
+          data-i18n="tabCompare"
+        >
           3. Compare Two Dates
         </button>
       </nav>
 
       <!-- TAB 1: INPUT & UPLOAD -->
-      <section id="panel-input" class="tab-panel active">
+      <section id="panel-input" class="tab-panel active" role="tabpanel" aria-labelledby="tab-input" tabindex="0">
         <div class="card upload-card">
           <div class="card-head-row">
             <div>
@@ -97,7 +129,7 @@
                 Download Sample PDF (Routine Panel)
               </a>
               <a href="/api/sample-pdf/thyroid_energy_panel" class="btn-link" download data-i18n="downloadSamplePdf2">
-                Download Sample PDF (Thyroid & Iron)
+                Download Sample PDF (Thyroid &amp; Iron)
               </a>
             </div>
           </div>
@@ -108,7 +140,16 @@
               <div class="upload-badge" aria-hidden="true">PDF / IMG</div>
               <div class="drop-actions">
                 <button type="button" id="browseBtn" class="btn-secondary" data-i18n="browseFile">Choose File</button>
-                <button type="button" id="togglePasteBtn" class="btn-ghost" data-i18n="pasteTextBtn">Paste Report Text</button>
+                <button
+                  type="button"
+                  id="togglePasteBtn"
+                  class="btn-ghost"
+                  aria-expanded="false"
+                  aria-controls="pasteAreaWrap"
+                  data-i18n="pasteTextBtn"
+                >
+                  Paste Report Text
+                </button>
               </div>
             </div>
           </div>
@@ -117,6 +158,7 @@
             <p class="muted small" data-i18n="pasteModalHint">
               Paste text copied from your patient portal (MyChart, email, or PDF) and click Extract Rows.
             </p>
+            <label for="pasteTextArea" class="sr-only" data-i18n="pasteTextLabel">Paste laboratory report text</label>
             <textarea
               id="pasteTextArea"
               rows="5"
@@ -129,7 +171,7 @@
             </div>
           </div>
 
-          <div id="uploadStatusBanner" class="status-notice hidden" role="status"></div>
+          <div id="uploadStatusBanner" class="status-notice hidden" role="status" aria-live="polite"></div>
 
           <div class="presets-bar">
             <span class="muted small" data-i18n="samplePresetsLabel">Or try an instant sample:</span>
@@ -137,7 +179,7 @@
               Load Routine Blood Panel
             </button>
             <button type="button" class="chip-btn" data-sample="thyroid_energy_panel" data-i18n="sampleThyroid">
-              Load Thyroid & Energy Panel
+              Load Thyroid &amp; Energy Panel
             </button>
           </div>
         </div>
@@ -146,12 +188,12 @@
         <div id="editorLayout" class="editor-layout">
           <div id="imagePreviewCard" class="card image-preview-card hidden">
             <div class="card-head-row">
-              <h3>Uploaded Report Image</h3>
+              <h3 data-i18n="uploadedImageTitle">Uploaded Report Image</h3>
               <div class="zoom-controls">
-                <button type="button" id="zoomOutBtn" class="btn-ghost-sm">-</button>
-                <button type="button" id="zoomResetBtn" class="btn-ghost-sm">100%</button>
-                <button type="button" id="zoomInBtn" class="btn-ghost-sm">+</button>
-                <button type="button" id="removePreviewBtn" class="btn-ghost-sm">Hide</button>
+                <button type="button" id="zoomOutBtn" class="btn-ghost-sm" aria-label="Zoom out uploaded image">-</button>
+                <button type="button" id="zoomResetBtn" class="btn-ghost-sm" aria-label="Reset uploaded image zoom to 100%">100%</button>
+                <button type="button" id="zoomInBtn" class="btn-ghost-sm" aria-label="Zoom in uploaded image">+</button>
+                <button type="button" id="removePreviewBtn" class="btn-ghost-sm" aria-label="Hide uploaded image preview" data-i18n="hidePreviewBtn">Hide</button>
               </div>
             </div>
             <div class="image-scroll">
@@ -171,11 +213,11 @@
             </div>
 
             <div class="meta-fields">
-              <label>
+              <label for="reportTitleInput">
                 <span data-i18n="reportTitleLabel">Report Label</span>
                 <input type="text" id="reportTitleInput" value="My Lab Report" maxlength="100" />
               </label>
-              <label>
+              <label for="reportDateInput">
                 <span data-i18n="reportDateLabel">Report Date</span>
                 <input type="date" id="reportDateInput" />
               </label>
@@ -187,11 +229,11 @@
               <table class="entry-table">
                 <thead>
                   <tr>
-                    <th data-i18n="colTest">Test Name</th>
-                    <th data-i18n="colValue">Result</th>
-                    <th data-i18n="colUnit">Unit</th>
-                    <th data-i18n="colRange">Report Reference Range</th>
-                    <th aria-label="Actions"></th>
+                    <th scope="col" data-i18n="colTest">Test Name</th>
+                    <th scope="col" data-i18n="colValue">Result</th>
+                    <th scope="col" data-i18n="colUnit">Unit</th>
+                    <th scope="col" data-i18n="colRange">Report Reference Range</th>
+                    <th scope="col"><span class="sr-only" data-i18n="colActions">Actions</span></th>
                   </tr>
                 </thead>
                 <tbody id="entryTableBody"></tbody>
@@ -207,7 +249,7 @@
       </section>
 
       <!-- TAB 2: EXPLANATION & QUESTIONS -->
-      <section id="panel-results" class="tab-panel hidden">
+      <section id="panel-results" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-results" tabindex="0" hidden>
         <div id="emptyResultsState" class="card empty-state">
           <p data-i18n="noResultsYet">
             Enter or upload a lab report in Tab 1, then click "Explain My Report" to see your plain-language summary.
@@ -251,9 +293,10 @@
           <!-- Filter + Export Toolbar -->
           <div class="toolbar-row no-print">
             <div class="filter-pills" role="group" aria-label="Filter results">
-              <button type="button" class="filter-btn active" data-filter="all" data-i18n="filterAll">All Tests</button>
-              <button type="button" class="filter-btn" data-filter="outside" data-i18n="filterOutside">Outside Range First</button>
-              <button type="button" class="filter-btn" data-filter="in_range" data-i18n="filterInRange">Inside Range Only</button>
+              <button type="button" class="filter-btn active" data-filter="all" aria-pressed="true" data-i18n="filterAll">All Tests</button>
+              <button type="button" class="filter-btn" data-filter="outside" aria-pressed="false" data-i18n="filterOutside">Outside Range First</button>
+              <button type="button" class="filter-btn" data-filter="in_range" aria-pressed="false" data-i18n="filterInRange">Inside Range Only</button>
+              <label for="resultSearchInput" class="sr-only" data-i18n="searchLabel">Search lab tests</label>
               <input type="search" id="resultSearchInput" class="search-input" placeholder="Search tests..." />
             </div>
             <div class="export-actions">
@@ -272,11 +315,11 @@
               <table class="results-table">
                 <thead>
                   <tr>
-                    <th data-i18n="thTest">Test</th>
-                    <th data-i18n="thResult">Your Result</th>
-                    <th data-i18n="thRange">Report Range</th>
-                    <th data-i18n="thVisual">Range Position</th>
-                    <th data-i18n="thStatus">Status</th>
+                    <th scope="col" data-i18n="thTest">Test</th>
+                    <th scope="col" data-i18n="thResult">Your Result</th>
+                    <th scope="col" data-i18n="thRange">Report Range</th>
+                    <th scope="col" data-i18n="thVisual">Range Position</th>
+                    <th scope="col" data-i18n="thStatus">Status</th>
                   </tr>
                 </thead>
                 <tbody id="resultsTableBody"></tbody>
@@ -307,6 +350,7 @@
             <ul id="questionsList" class="questions-list"></ul>
 
             <div class="custom-question-row no-print">
+              <label for="customQuestionInput" class="sr-only" data-i18n="addCustomQuestionLabel">Add your own question for the doctor</label>
               <input
                 type="text"
                 id="customQuestionInput"
@@ -339,7 +383,7 @@
       </section>
 
       <!-- TAB 3: COMPARE TWO REPORTS -->
-      <section id="panel-compare" class="tab-panel hidden">
+      <section id="panel-compare" class="tab-panel hidden" role="tabpanel" aria-labelledby="tab-compare" tabindex="0" hidden>
         <div class="card">
           <div class="card-head-row">
             <div>
@@ -363,32 +407,36 @@
               <div class="compare-col-head">
                 <h3 data-i18n="earlierHeading">Earlier Report</h3>
                 <label class="btn-ghost-sm upload-mini">
-                  Upload PDF/TXT
-                  <input type="file" id="compareUploadEarlier" accept=".pdf,.txt,.csv" hidden />
+                  <span data-i18n="uploadMiniLabel">Upload PDF/TXT</span>
+                  <input type="file" id="compareUploadEarlier" accept=".pdf,.txt,.csv" class="sr-only" />
                 </label>
               </div>
               <div class="meta-fields compact">
+                <label for="earlierLabelInput" class="sr-only" data-i18n="earlierLabelAria">Earlier report label</label>
                 <input type="text" id="earlierLabelInput" value="Earlier Report" />
+                <label for="earlierDateInput" class="sr-only" data-i18n="earlierDateAria">Earlier report date</label>
                 <input type="date" id="earlierDateInput" />
               </div>
               <div id="earlierRowsWrap" class="mini-rows"></div>
-              <button type="button" id="addEarlierRowBtn" class="btn-ghost-sm">+ Add Row</button>
+              <button type="button" id="addEarlierRowBtn" class="btn-ghost-sm" data-i18n="addRowMiniBtn">+ Add Row</button>
             </div>
 
             <div class="compare-col">
               <div class="compare-col-head">
                 <h3 data-i18n="recentHeading">More Recent Report</h3>
                 <label class="btn-ghost-sm upload-mini">
-                  Upload PDF/TXT
-                  <input type="file" id="compareUploadRecent" accept=".pdf,.txt,.csv" hidden />
+                  <span data-i18n="uploadMiniLabel">Upload PDF/TXT</span>
+                  <input type="file" id="compareUploadRecent" accept=".pdf,.txt,.csv" class="sr-only" />
                 </label>
               </div>
               <div class="meta-fields compact">
+                <label for="recentLabelInput" class="sr-only" data-i18n="recentLabelAria">More recent report label</label>
                 <input type="text" id="recentLabelInput" value="More Recent Report" />
+                <label for="recentDateInput" class="sr-only" data-i18n="recentDateAria">More recent report date</label>
                 <input type="date" id="recentDateInput" />
               </div>
               <div id="recentRowsWrap" class="mini-rows"></div>
-              <button type="button" id="addRecentRowBtn" class="btn-ghost-sm">+ Add Row</button>
+              <button type="button" id="addRecentRowBtn" class="btn-ghost-sm" data-i18n="addRowMiniBtn">+ Add Row</button>
             </div>
           </div>
 
@@ -404,18 +452,18 @@
             <table class="results-table">
               <thead>
                 <tr>
-                  <th>Test</th>
-                  <th>Earlier</th>
-                  <th>More Recent</th>
-                  <th>Change</th>
-                  <th>Notes</th>
+                  <th scope="col" data-i18n="thTest">Test</th>
+                  <th scope="col" data-i18n="thEarlierCol">Earlier</th>
+                  <th scope="col" data-i18n="thRecentCol">More Recent</th>
+                  <th scope="col" data-i18n="thChange">Change</th>
+                  <th scope="col" data-i18n="thNotes">Notes</th>
                 </tr>
               </thead>
               <tbody id="compareTableBody"></tbody>
             </table>
           </div>
-          <div id="compareUnmatchedBox" class="muted small" style="margin-top: 12px;"></div>
-          <div id="compareQuestionsBox" style="margin-top: 16px;"></div>
+          <div id="compareUnmatchedBox" class="muted small mt-sm"></div>
+          <div id="compareQuestionsBox" class="mt-md"></div>
         </div>
       </section>
     </main>
@@ -424,7 +472,7 @@
     <div id="privacyModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="privacyModalTitle">
       <div class="modal-card">
         <div class="card-head-row">
-          <h2 id="privacyModalTitle" data-i18n="privacyModalTitle">Privacy & Data Handling</h2>
+          <h2 id="privacyModalTitle" data-i18n="privacyModalTitle">Privacy &amp; Data Handling</h2>
           <button type="button" id="closePrivacyBtn" class="btn-ghost-sm" aria-label="Close privacy dialog">✕</button>
         </div>
         <ul class="privacy-list">
@@ -432,7 +480,7 @@
             Ephemeral Processing Only: Uploaded PDFs and images are parsed strictly in memory (or a self-deleting temporary folder) and discarded immediately.
           </li>
           <li data-i18n="privacyP2">
-            Zero Server Database & Zero Third-Party AI: PlainLabs does not store your health reports on disk, does not maintain user accounts, and never sends your report to external cloud APIs.
+            Zero Server Database &amp; Zero Third-Party AI: PlainLabs does not store your health reports on disk, does not maintain user accounts, and never sends your report to external cloud APIs.
           </li>
           <li data-i18n="privacyP3">
             Browser-Only Session: Your entered values stay only in this open browser tab so you can export or compare them.
@@ -440,7 +488,7 @@
         </ul>
         <div class="modal-actions">
           <button type="button" id="modalWipeBtn" class="btn-danger" data-i18n="privacyWipeBtn">
-            Clear & Delete All Data Now
+            Clear &amp; Delete All Data Now
           </button>
         </div>
       </div>
@@ -450,7 +498,7 @@
 
     <footer class="footer">
       <div class="container footer-inner">
-        <p>PlainLabs — Patient & Caregiver Health Literacy Tool. Educational support only; never a substitute for clinical care.</p>
+        <p>PlainLabs — Patient &amp; Caregiver Health Literacy Tool. Educational support only; never a substitute for clinical care.</p>
       </div>
     </footer>
 

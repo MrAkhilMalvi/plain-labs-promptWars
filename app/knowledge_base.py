@@ -6,7 +6,9 @@ influences on lab values, and neutral questions a patient may bring to a
 qualified healthcare professional.
 """
 
-from typing import Dict, List, Optional
+from functools import lru_cache
+import re
+from typing import Dict, List, Optional, Tuple
 
 DISCLAIMERS: Dict[str, str] = {
     "en": (
@@ -880,8 +882,12 @@ TESTS_DB: List[dict] = [
 ]
 
 
+_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
+
+
 def _normalize_key(text: str) -> str:
-    return "".join(ch.lower() if ch.isalnum() else " " for ch in text).strip()
+    """Collapse non-alphanumeric characters into single lowercase spaces."""
+    return _NON_ALNUM_RE.sub(" ", text.lower()).strip()
 
 
 ALIAS_INDEX: Dict[str, dict] = {}
@@ -890,7 +896,17 @@ for _item in TESTS_DB:
     for _alias in _item["aliases"]:
         ALIAS_INDEX[_normalize_key(_alias)] = _item
 
+# Pre-sorted descending by alias length so the first substring hit is the longest match.
+_LONG_ALIASES_DESC: Tuple[Tuple[str, dict], ...] = tuple(
+    sorted(
+        ((alias_norm, entry) for alias_norm, entry in ALIAS_INDEX.items() if len(alias_norm) >= 4),
+        key=lambda pair: len(pair[0]),
+        reverse=True,
+    )
+)
 
+
+@lru_cache(maxsize=512)
 def lookup_test(test_name: str) -> Optional[dict]:
     """Find matching test entry by exact normalized name, alias, or safe substring match."""
     norm = _normalize_key(test_name)
@@ -905,35 +921,34 @@ def lookup_test(test_name: str) -> Optional[dict]:
         if base in ALIAS_INDEX:
             return ALIAS_INDEX[base]
 
-    # Try longest alias token match (>= 4 chars to avoid false hits on 'k', 'ca', etc.)
-    best_match = None
-    best_len = 0
+    # Match longest alias token (>= 4 chars to avoid false hits on 'k', 'ca', etc.)
     padded = f" {norm} "
-    for alias_norm, entry in ALIAS_INDEX.items():
-        if len(alias_norm) >= 4 and f" {alias_norm} " in padded:
-            if len(alias_norm) > best_len:
-                best_len = len(alias_norm)
-                best_match = entry
-    return best_match
+    for alias_norm, entry in _LONG_ALIASES_DESC:
+        if f" {alias_norm} " in padded:
+            return entry
+    return None
+
+
+_CATALOG_BY_LANG: Dict[str, List[dict]] = {
+    lang: [
+        {
+            "canonical_id": entry["canonical_id"],
+            "name": entry["names"][lang],
+            "english_name": entry["names"]["en"],
+            "category": CATEGORY_NAMES[entry["category"]][lang],
+            "default_unit": entry["default_unit"],
+            "typical_range": entry["typical_range"],
+        }
+        for entry in TESTS_DB
+    ]
+    for lang in ("en", "es", "hi")
+}
 
 
 def get_autocomplete_catalog(language: str = "en") -> List[dict]:
-    """Return lightweight catalog of common tests for UI autocomplete."""
-    lang = language if language in ("en", "es", "hi") else "en"
-    items = []
-    for entry in TESTS_DB:
-        cat_id = entry["category"]
-        items.append(
-            {
-                "canonical_id": entry["canonical_id"],
-                "name": entry["names"][lang],
-                "english_name": entry["names"]["en"],
-                "category": CATEGORY_NAMES[cat_id][lang],
-                "default_unit": entry["default_unit"],
-                "typical_range": entry["typical_range"],
-            }
-        )
-    return items
+    """Return precomputed lightweight catalog of common tests for UI autocomplete."""
+    lang = language if language in _CATALOG_BY_LANG else "en"
+    return _CATALOG_BY_LANG[lang]
 
 
 SAMPLE_REPORTS: Dict[str, dict] = {

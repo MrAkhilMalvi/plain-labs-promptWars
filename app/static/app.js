@@ -1,14 +1,14 @@
 import { UI_STRINGS } from "/static/i18n.js";
 
+const createEmptyRow = () => ({ test_name: "", value: "", unit: "", reference_range: "" });
+const createEmptyRows = (count) => Array.from({ length: count }, createEmptyRow);
+
 const state = {
   language: "en",
   catalog: [],
+  catalogByName: new Map(),
   samples: {},
-  rows: [
-    { test_name: "", value: "", unit: "", reference_range: "" },
-    { test_name: "", value: "", unit: "", reference_range: "" },
-    { test_name: "", value: "", unit: "", reference_range: "" },
-  ],
+  rows: createEmptyRows(3),
   analysis: null,
   activeFilter: "all",
   searchQuery: "",
@@ -16,21 +16,24 @@ const state = {
   customQuestions: [],
   imagePreviewUrl: null,
   imageZoom: 1,
-  compareEarlier: [
-    { test_name: "", value: "", unit: "", reference_range: "" },
-    { test_name: "", value: "", unit: "", reference_range: "" },
-  ],
-  compareRecent: [
-    { test_name: "", value: "", unit: "", reference_range: "" },
-    { test_name: "", value: "", unit: "", reference_range: "" },
-  ],
+  compareEarlier: createEmptyRows(2),
+  compareRecent: createEmptyRows(2),
   compareResult: null,
 };
 
 const $ = (id) => document.getElementById(id);
 
-function t(key) {
-  return (UI_STRINGS[state.language] && UI_STRINGS[state.language][key]) || UI_STRINGS.en[key] || key;
+function t(key, vars = null) {
+  let str =
+    (UI_STRINGS[state.language] && UI_STRINGS[state.language][key]) ||
+    UI_STRINGS.en[key] ||
+    key;
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) {
+      str = str.replaceAll(`{${k}}`, String(v));
+    }
+  }
+  return str;
 }
 
 function showToast(msg) {
@@ -41,6 +44,15 @@ function showToast(msg) {
   showToast._timer = setTimeout(() => el.classList.add("hidden"), 3500);
 }
 
+function announceSr(msg) {
+  const el = $("srAnnouncer");
+  if (!el) return;
+  el.textContent = "";
+  requestAnimationFrame(() => {
+    el.textContent = msg;
+  });
+}
+
 function escapeHtml(str) {
   return String(str ?? "")
     .replace(/&/g, "&amp;")
@@ -49,26 +61,74 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+function debounce(fn, delayMs) {
+  let timer = null;
+  return (...args) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => fn(...args), delayMs);
+  };
+}
+
+async function withButtonBusy(btn, task) {
+  if (!btn) return task();
+  if (btn.disabled) return;
+  btn.disabled = true;
+  try {
+    return await task();
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error("Could not read file."));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function uploadReportFile(file) {
+  const base64DataUrl = await readFileAsDataUrl(file);
+  const res = await fetch("/api/parse-upload", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ filename: file.name, content_base64: base64DataUrl }),
+  });
+  const data = await res.json();
+  return { ok: res.ok, data };
+}
+
 // --- Language & UI Strings ---
 function applyTranslations() {
   document.documentElement.lang = state.language;
   document.querySelectorAll("[data-i18n]").forEach((el) => {
     const key = el.getAttribute("data-i18n");
-    if (key && UI_STRINGS[state.language]?.[key]) {
-      el.textContent = UI_STRINGS[state.language][key];
+    if (key) {
+      el.textContent = t(key);
     }
   });
   $("resultSearchInput").placeholder = t("searchPlaceholder");
   $("customQuestionInput").placeholder = t("addCustomQuestionPlaceholder");
   $("patientNotesInput").placeholder = t("notesPlaceholder");
+  $("zoomOutBtn").setAttribute("aria-label", t("zoomOutAria"));
+  $("zoomResetBtn").setAttribute("aria-label", t("zoomResetAria"));
+  $("zoomInBtn").setAttribute("aria-label", t("zoomInAria"));
+  $("removePreviewBtn").setAttribute("aria-label", t("hidePreviewAria"));
 }
 
 async function setLanguage(lang) {
   state.language = lang;
   document.querySelectorAll(".lang-btn").forEach((b) => {
-    b.classList.toggle("active", b.dataset.lang === lang);
+    const isActive = b.dataset.lang === lang;
+    b.classList.toggle("active", isActive);
+    b.setAttribute("aria-pressed", String(isActive));
   });
   applyTranslations();
+  renderEntryTable();
+  renderCompareRows(state.compareEarlier, "earlierRowsWrap");
+  renderCompareRows(state.compareRecent, "recentRowsWrap");
   await loadCatalog();
   if (state.analysis) {
     await runAnalysis({ switchToTab: false });
@@ -85,25 +145,36 @@ async function loadCatalog() {
     if (!res.ok) return;
     const data = await res.json();
     state.catalog = data.tests || [];
+    state.catalogByName = new Map();
+    for (const item of state.catalog) {
+      state.catalogByName.set(item.english_name.toLowerCase(), item);
+      state.catalogByName.set(item.name.toLowerCase(), item);
+    }
     state.samples = data.samples || {};
-    const dl = $("testSuggestions");
-    dl.innerHTML = state.catalog
-      .map((item) => `<option value="${escapeHtml(item.english_name)}">${escapeHtml(item.name)} (${escapeHtml(item.default_unit)})</option>`)
+    $("testSuggestions").innerHTML = state.catalog
+      .map(
+        (item) =>
+          `<option value="${escapeHtml(item.english_name)}">${escapeHtml(item.name)} (${escapeHtml(item.default_unit)})</option>`
+      )
       .join("");
   } catch {
     // Graceful silent ignore if offline
   }
 }
 
-// --- Tabs ---
-function switchTab(tabName) {
+// --- Tabs (WAI-ARIA compliant) ---
+function switchTab(tabName, { focusTab = false } = {}) {
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     const isTarget = btn.dataset.tab === tabName;
     btn.classList.toggle("active", isTarget);
     btn.setAttribute("aria-selected", String(isTarget));
+    btn.setAttribute("tabindex", isTarget ? "0" : "-1");
+    if (isTarget && focusTab) btn.focus();
   });
   document.querySelectorAll(".tab-panel").forEach((panel) => {
-    panel.classList.toggle("hidden", panel.id !== `panel-${tabName}`);
+    const isTarget = panel.id === `panel-${tabName}`;
+    panel.classList.toggle("hidden", !isTarget);
+    panel.hidden = !isTarget;
   });
 }
 
@@ -111,67 +182,28 @@ function switchTab(tabName) {
 function renderEntryTable() {
   const tbody = $("entryTableBody");
   tbody.innerHTML = state.rows
-    .map(
-      (row, idx) => `
+    .map((row, idx) => {
+      const rowNum = idx + 1;
+      return `
       <tr data-row="${idx}">
         <td>
-          <input type="text" class="inp-name" list="testSuggestions" placeholder="e.g. Hemoglobin" value="${escapeHtml(row.test_name)}" />
+          <input type="text" class="inp-name" data-field="test_name" list="testSuggestions" placeholder="e.g. Hemoglobin" aria-label="${escapeHtml(t("rowTestAria", { num: rowNum }))}" value="${escapeHtml(row.test_name)}" />
         </td>
         <td>
-          <input type="text" class="inp-val" placeholder="e.g. 13.4" value="${escapeHtml(row.value)}" />
+          <input type="text" class="inp-val" data-field="value" placeholder="e.g. 13.4" aria-label="${escapeHtml(t("rowValueAria", { num: rowNum }))}" value="${escapeHtml(row.value)}" />
         </td>
         <td>
-          <input type="text" class="inp-unit" placeholder="e.g. g/dL" value="${escapeHtml(row.unit)}" />
+          <input type="text" class="inp-unit" data-field="unit" placeholder="e.g. g/dL" aria-label="${escapeHtml(t("rowUnitAria", { num: rowNum }))}" value="${escapeHtml(row.unit)}" />
         </td>
         <td>
-          <input type="text" class="inp-range" placeholder="e.g. 12.0 - 16.0 or < 100" value="${escapeHtml(row.reference_range)}" />
+          <input type="text" class="inp-range" data-field="reference_range" placeholder="e.g. 12.0 - 16.0 or &lt; 100" aria-label="${escapeHtml(t("rowRangeAria", { num: rowNum }))}" value="${escapeHtml(row.reference_range)}" />
         </td>
         <td>
-          <button type="button" class="remove-row-btn" title="Remove row" aria-label="Remove row">✕</button>
+          <button type="button" class="remove-row-btn" title="${escapeHtml(t("removeRowAria", { num: rowNum }))}" aria-label="${escapeHtml(t("removeRowAria", { num: rowNum }))}">✕</button>
         </td>
-      </tr>`
-    )
+      </tr>`;
+    })
     .join("");
-
-  tbody.querySelectorAll("tr").forEach((tr) => {
-    const idx = Number(tr.dataset.row);
-    const nameEl = tr.querySelector(".inp-name");
-    const valEl = tr.querySelector(".inp-val");
-    const unitEl = tr.querySelector(".inp-unit");
-    const rangeEl = tr.querySelector(".inp-range");
-
-    nameEl.addEventListener("input", () => {
-      state.rows[idx].test_name = nameEl.value;
-    });
-    nameEl.addEventListener("change", () => {
-      const match = state.catalog.find(
-        (c) =>
-          c.english_name.toLowerCase() === nameEl.value.trim().toLowerCase() ||
-          c.name.toLowerCase() === nameEl.value.trim().toLowerCase()
-      );
-      if (match && !unitEl.value.trim()) {
-        unitEl.value = match.default_unit;
-        state.rows[idx].unit = match.default_unit;
-      }
-    });
-    valEl.addEventListener("input", () => {
-      state.rows[idx].value = valEl.value;
-    });
-    unitEl.addEventListener("input", () => {
-      state.rows[idx].unit = unitEl.value;
-    });
-    rangeEl.addEventListener("input", () => {
-      state.rows[idx].reference_range = rangeEl.value;
-    });
-    tr.querySelector(".remove-row-btn").addEventListener("click", () => {
-      if (state.rows.length <= 1) {
-        state.rows[0] = { test_name: "", value: "", unit: "", reference_range: "" };
-      } else {
-        state.rows.splice(idx, 1);
-      }
-      renderEntryTable();
-    });
-  });
 }
 
 function updateImagePreview(dataUrl) {
@@ -205,36 +237,18 @@ function showUploadStatus(msg) {
 
 async function handleFileUpload(file) {
   if (!file) return;
-  showUploadStatus("Parsing uploaded report in memory...");
+  showUploadStatus(t("parsingFile"));
   try {
-    const base64DataUrl = await new Promise((resolve, reject) => {
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = () => reject(new Error("Could not read file."));
-      reader.readAsDataURL(file);
-    });
-    const res = await fetch("/api/parse-upload", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        filename: file.name,
-        content_base64: base64DataUrl,
-      }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      showUploadStatus(data.detail || "Upload failed.");
+    const { ok, data } = await uploadReportFile(file);
+    if (!ok) {
+      showUploadStatus(data.detail || t("uploadFailed"));
       return;
     }
     showUploadStatus(data.message);
     if (data.report_date && /^\d{4}-\d{2}-\d{2}$/.test(data.report_date)) {
       $("reportDateInput").value = data.report_date;
     }
-    if (data.image_data_url) {
-      updateImagePreview(data.image_data_url);
-    } else {
-      updateImagePreview(null);
-    }
+    updateImagePreview(data.image_data_url || null);
     if (data.tests && data.tests.length > 0) {
       state.rows = data.tests.map((item) => ({
         test_name: item.test_name || "",
@@ -245,32 +259,40 @@ async function handleFileUpload(file) {
       $("reportTitleInput").value = file.name.replace(/\.[^.]+$/, "");
       renderEntryTable();
     }
-  } catch (err) {
-    showUploadStatus("Could not process that file. Please try another file or enter values below.");
+  } catch {
+    showUploadStatus(t("fileProcessError"));
   }
 }
 
 async function handleExtractPastedText() {
   const text = $("pasteTextArea").value.trim();
   if (!text) return;
-  const res = await fetch("/api/parse-text", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text }),
-  });
-  const data = await res.json();
-  showUploadStatus(data.message);
-  if (data.report_date && /^\d{4}-\d{2}-\d{2}$/.test(data.report_date)) {
-    $("reportDateInput").value = data.report_date;
-  }
-  if (data.tests && data.tests.length > 0) {
-    state.rows = data.tests.map((x) => ({
-      test_name: x.test_name,
-      value: x.value,
-      unit: x.unit,
-      reference_range: x.reference_range,
-    }));
-    renderEntryTable();
+  try {
+    const res = await fetch("/api/parse-text", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showUploadStatus(data.detail || t("textExtractErrorToast"));
+      return;
+    }
+    showUploadStatus(data.message);
+    if (data.report_date && /^\d{4}-\d{2}-\d{2}$/.test(data.report_date)) {
+      $("reportDateInput").value = data.report_date;
+    }
+    if (data.tests && data.tests.length > 0) {
+      state.rows = data.tests.map((x) => ({
+        test_name: x.test_name,
+        value: x.value,
+        unit: x.unit,
+        reference_range: x.reference_range,
+      }));
+      renderEntryTable();
+    }
+  } catch {
+    showUploadStatus(t("textExtractErrorToast"));
   }
 }
 
@@ -283,14 +305,14 @@ function loadSamplePreset(presetId) {
   updateImagePreview(null);
   showUploadStatus("");
   renderEntryTable();
-  showToast("Sample report loaded. Click \"Explain My Report\" when ready.");
+  showToast(t("sampleLoadedToast"));
 }
 
 // --- Tab 2: Analyze & Render Results ---
 async function runAnalysis({ switchToTab = true } = {}) {
   const validRows = state.rows.filter((r) => r.test_name.trim() && r.value.trim());
   if (validRows.length === 0) {
-    showToast("Please enter at least one test name and result value.");
+    showToast(t("enterOneRowToast"));
     return;
   }
 
@@ -301,30 +323,34 @@ async function runAnalysis({ switchToTab = true } = {}) {
     tests: validRows,
   };
 
-  const res = await fetch("/api/analyze", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    showToast("Could not analyze report rows. Check inputs and try again.");
-    return;
-  }
-  state.analysis = await res.json();
+  try {
+    const res = await fetch("/api/analyze", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) {
+      showToast(t("analyzeErrorToast"));
+      return;
+    }
+    state.analysis = await res.json();
 
-  // Initialize checked questions with high-priority + general questions
-  state.checkedQuestions = new Set(
-    state.analysis.doctor_questions
-      .filter((q) => q.priority === "high" || state.analysis.counts.outside_range === 0)
-      .map((q) => q.question)
-  );
-  if (state.checkedQuestions.size === 0 && state.analysis.doctor_questions.length > 0) {
-    state.checkedQuestions.add(state.analysis.doctor_questions[0].question);
-  }
+    state.checkedQuestions = new Set(
+      state.analysis.doctor_questions
+        .filter((q) => q.priority === "high" || state.analysis.counts.outside_range === 0)
+        .map((q) => q.question)
+    );
+    if (state.checkedQuestions.size === 0 && state.analysis.doctor_questions.length > 0) {
+      state.checkedQuestions.add(state.analysis.doctor_questions[0].question);
+    }
 
-  renderAnalysis();
-  if (switchToTab) {
-    switchTab("results");
+    renderAnalysis();
+    announceSr(t("analysisReadySr", { headline: state.analysis.summary_headline }));
+    if (switchToTab) {
+      switchTab("results");
+    }
+  } catch {
+    showToast(t("analyzeErrorToast"));
   }
 }
 
@@ -342,7 +368,7 @@ function renderRangeBar(res) {
   const widthPct = Math.max(4, res.range_end_percent - res.range_start_percent);
   const markerCls = res.status === "in_range" ? "in_range" : "outside";
   return `
-    <div class="range-bar" aria-label="Result position relative to reference range">
+    <div class="range-bar" role="img" aria-label="${escapeHtml(t("rangeBarAria"))}">
       <div class="range-safe-zone" style="left:${res.range_start_percent}%; width:${widthPct}%;"></div>
       <div class="range-marker ${markerCls}" style="left:${res.gauge_percent}%;"></div>
     </div>
@@ -373,6 +399,73 @@ function getFilteredResults() {
   return list;
 }
 
+function renderFilteredResults() {
+  const a = state.analysis;
+  if (!a) return;
+
+  const filtered = getFilteredResults();
+  const tbody = $("resultsTableBody");
+  const grid = $("explanationsGrid");
+
+  if (!filtered.length) {
+    tbody.innerHTML = `<tr><td colspan="5" class="muted">${escapeHtml(t("noMatchesFilter"))}</td></tr>`;
+    grid.innerHTML = `<p class="muted">${escapeHtml(t("noMatchesFilter"))}</p>`;
+    return;
+  }
+
+  tbody.innerHTML = filtered
+    .map((r) => {
+      const isOut = r.status === "above_range" || r.status === "below_range";
+      return `
+        <tr class="${isOut ? "row-outside" : ""}">
+          <td>
+            <strong>${escapeHtml(r.display_name)}</strong>
+            <span class="cat-sub">${escapeHtml(r.category)}</span>
+          </td>
+          <td class="val-cell">${escapeHtml(r.value_raw)} <span class="muted small">${escapeHtml(r.unit)}</span></td>
+          <td>${escapeHtml(r.reference_range_raw || t("notListed"))}</td>
+          <td>${renderRangeBar(r)}</td>
+          <td>
+            <span class="status-badge status-${r.status}">
+              <span aria-hidden="true">${statusIcon(r.status)}</span>
+              <span>${escapeHtml(r.status_label)}</span>
+            </span>
+          </td>
+        </tr>`;
+    })
+    .join("");
+
+  grid.innerHTML = filtered
+    .map((r) => {
+      const isOut = r.status === "above_range" || r.status === "below_range";
+      const factorsHtml = r.common_non_diagnostic_factors.length
+        ? `<div class="exp-block-label">${escapeHtml(t("commonFactors"))}</div>
+           <ul class="factors-list">${r.common_non_diagnostic_factors.map((f) => `<li>${escapeHtml(f)}</li>`).join("")}</ul>`
+        : "";
+      return `
+        <article class="exp-card ${isOut ? "outside" : r.status === "in_range" ? "in_range" : ""}">
+          <div class="exp-card-head">
+            <div>
+              <h4>${escapeHtml(r.display_name)} — ${escapeHtml(r.value_raw)} ${escapeHtml(r.unit)}</h4>
+              <span class="status-badge status-${r.status} status-badge-card">
+                <span aria-hidden="true">${statusIcon(r.status)}</span>
+                <span>${escapeHtml(r.status_label)}</span>
+              </span>
+            </div>
+            <button type="button" class="btn-ghost-sm speak-card-btn no-print" data-test-id="${escapeHtml(r.id)}" aria-label="${escapeHtml(t("listenTest"))}: ${escapeHtml(r.display_name)}">
+              <span aria-hidden="true">🔊</span> ${escapeHtml(t("listenTest"))}
+            </button>
+          </div>
+          <div class="exp-block-label">${escapeHtml(t("whatItMeasures"))}</div>
+          <p>${escapeHtml(r.what_it_measures)}</p>
+          <div class="exp-block-label">${escapeHtml(t("rangeReading"))}</div>
+          <p>${escapeHtml(r.range_context)}</p>
+          ${factorsHtml}
+        </article>`;
+    })
+    .join("");
+}
+
 function renderAnalysis() {
   const a = state.analysis;
   if (!a) {
@@ -390,73 +483,9 @@ function renderAnalysis() {
   $("kpiIn").textContent = a.counts.in_range;
   $("kpiOut").textContent = a.counts.outside_range;
 
-  const filtered = getFilteredResults();
-  const tbody = $("resultsTableBody");
-  tbody.innerHTML = filtered
-    .map((r) => {
-      const isOut = r.status === "above_range" || r.status === "below_range";
-      return `
-        <tr class="${isOut ? "row-outside" : ""}">
-          <td>
-            <strong>${escapeHtml(r.display_name)}</strong>
-            <span class="cat-sub">${escapeHtml(r.category)}</span>
-          </td>
-          <td class="val-cell">${escapeHtml(r.value_raw)} <span class="muted small">${escapeHtml(r.unit)}</span></td>
-          <td>${escapeHtml(r.reference_range_raw || "Not listed")}</td>
-          <td>${renderRangeBar(r)}</td>
-          <td>
-            <span class="status-badge status-${r.status}">
-              <span aria-hidden="true">${statusIcon(r.status)}</span>
-              <span>${escapeHtml(r.status_label)}</span>
-            </span>
-          </td>
-        </tr>`;
-    })
-    .join("");
-
-  // Plain-language explanation cards
-  const grid = $("explanationsGrid");
-  grid.innerHTML = filtered
-    .map((r) => {
-      const isOut = r.status === "above_range" || r.status === "below_range";
-      const factorsHtml = r.common_non_diagnostic_factors.length
-        ? `<div class="exp-block-label">${escapeHtml(t("commonFactors"))}</div>
-           <ul class="factors-list">${r.common_non_diagnostic_factors.map((f) => `<li>${escapeHtml(f)}</li>`).join("")}</ul>`
-        : "";
-      return `
-        <article class="exp-card ${isOut ? "outside" : r.status === "in_range" ? "in_range" : ""}">
-          <div class="exp-card-head">
-            <div>
-              <h4>${escapeHtml(r.display_name)} — ${escapeHtml(r.value_raw)} ${escapeHtml(r.unit)}</h4>
-              <span class="status-badge status-${r.status}" style="margin-top:5px;">
-                ${statusIcon(r.status)} ${escapeHtml(r.status_label)}
-              </span>
-            </div>
-            <button type="button" class="btn-ghost-sm speak-card-btn no-print" data-test-id="${r.id}">
-              🔊 ${escapeHtml(t("listenTest"))}
-            </button>
-          </div>
-          <div class="exp-block-label">${escapeHtml(t("whatItMeasures"))}</div>
-          <p>${escapeHtml(r.what_it_measures)}</p>
-          <div class="exp-block-label">${escapeHtml(t("rangeReading"))}</div>
-          <p>${escapeHtml(r.range_context)}</p>
-          ${factorsHtml}
-        </article>`;
-    })
-    .join("");
-
-  grid.querySelectorAll(".speak-card-btn").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const item = a.results.find((x) => x.id === btn.dataset.testId);
-      if (item) {
-        speakText(`${item.display_name}. ${item.value_raw} ${item.unit}. ${item.what_it_measures} ${item.range_context}`);
-      }
-    });
-  });
-
+  renderFilteredResults();
   renderQuestionsList();
 
-  // Glossary
   $("glossaryGrid").innerHTML = a.glossary
     .map(
       (g) => `
@@ -474,15 +503,14 @@ function renderQuestionsList() {
     ...state.analysis.doctor_questions,
     ...state.customQuestions.map((q, idx) => ({
       id: `custom-${idx}`,
-      category: "My Question",
+      category: t("myQuestionTag"),
       related_test: null,
       question: q,
       priority: "standard",
     })),
   ];
 
-  const ul = $("questionsList");
-  ul.innerHTML = allQuestions
+  $("questionsList").innerHTML = allQuestions
     .map((q, i) => {
       const checked = state.checkedQuestions.has(q.question) ? "checked" : "";
       const tag = q.related_test ? `${q.category} • ${q.related_test}` : q.category;
@@ -496,20 +524,12 @@ function renderQuestionsList() {
         </li>`;
     })
     .join("");
-
-  ul.querySelectorAll("input[type='checkbox']").forEach((chk) => {
-    chk.addEventListener("change", () => {
-      const qText = chk.dataset.q;
-      if (chk.checked) state.checkedQuestions.add(qText);
-      else state.checkedQuestions.delete(qText);
-    });
-  });
 }
 
 // --- Text-to-Speech (Accessibility) ---
 function speakText(text) {
   if (!("speechSynthesis" in window)) {
-    showToast("Text-to-speech is not supported in this browser.");
+    showToast(t("ttsUnsupportedToast"));
     return;
   }
   window.speechSynthesis.cancel();
@@ -533,29 +553,33 @@ function stopSpeech() {
 // --- Export PDF & Copy ---
 async function downloadPdfSummary() {
   if (!state.analysis) return;
-  const selected = Array.from(state.checkedQuestions);
-  const res = await fetch("/api/export-pdf", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      analysis: state.analysis,
-      selected_questions: selected,
-      patient_notes: $("patientNotesInput").value.trim() || null,
-    }),
-  });
-  if (!res.ok) {
-    showToast("PDF export failed.");
-    return;
+  try {
+    const selected = Array.from(state.checkedQuestions);
+    const res = await fetch("/api/export-pdf", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        analysis: state.analysis,
+        selected_questions: selected,
+        patient_notes: $("patientNotesInput").value.trim() || null,
+      }),
+    });
+    if (!res.ok) {
+      showToast(t("pdfFailedToast"));
+      return;
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "PlainLabs_Summary.pdf";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  } catch {
+    showToast(t("pdfFailedToast"));
   }
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = "PlainLabs_Summary.pdf";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  URL.revokeObjectURL(url);
 }
 
 async function copyTextToClipboard(text) {
@@ -563,72 +587,75 @@ async function copyTextToClipboard(text) {
     await navigator.clipboard.writeText(text);
     showToast(t("copiedToast"));
   } catch {
-    showToast("Copy unavailable in this browser.");
+    showToast(t("copyUnsupportedToast"));
   }
 }
 
 // --- Tab 3: Two-Report Comparison ---
 function renderCompareRows(list, containerId) {
-  const wrap = $(containerId);
-  wrap.innerHTML = list
-    .map(
-      (r, idx) => `
+  $(containerId).innerHTML = list
+    .map((r, idx) => {
+      const rowNum = idx + 1;
+      return `
       <div class="mini-row" data-idx="${idx}">
-        <input type="text" class="c-name" list="testSuggestions" placeholder="Test" value="${escapeHtml(r.test_name)}" />
-        <input type="text" class="c-val" placeholder="Value" value="${escapeHtml(r.value)}" />
-        <input type="text" class="c-unit" placeholder="Unit" value="${escapeHtml(r.unit)}" />
-        <input type="text" class="c-range" placeholder="Range" value="${escapeHtml(r.reference_range)}" />
-        <button type="button" class="remove-row-btn" aria-label="Remove">✕</button>
-      </div>`
-    )
+        <input type="text" class="c-name" data-field="test_name" list="testSuggestions" placeholder="${escapeHtml(t("thTest"))}" aria-label="${escapeHtml(t("rowTestAria", { num: rowNum }))}" value="${escapeHtml(r.test_name)}" />
+        <input type="text" class="c-val" data-field="value" placeholder="${escapeHtml(t("colValue"))}" aria-label="${escapeHtml(t("rowValueAria", { num: rowNum }))}" value="${escapeHtml(r.value)}" />
+        <input type="text" class="c-unit" data-field="unit" placeholder="${escapeHtml(t("colUnit"))}" aria-label="${escapeHtml(t("rowUnitAria", { num: rowNum }))}" value="${escapeHtml(r.unit)}" />
+        <input type="text" class="c-range" data-field="reference_range" placeholder="${escapeHtml(t("thRange"))}" aria-label="${escapeHtml(t("rowRangeAria", { num: rowNum }))}" value="${escapeHtml(r.reference_range)}" />
+        <button type="button" class="remove-row-btn" aria-label="${escapeHtml(t("removeRowAria", { num: rowNum }))}">✕</button>
+      </div>`;
+    })
     .join("");
+}
 
-  wrap.querySelectorAll(".mini-row").forEach((rowEl) => {
+function bindCompareListDelegation(containerId, getList) {
+  const wrap = $(containerId);
+  wrap.addEventListener("input", (e) => {
+    const field = e.target.dataset?.field;
+    const rowEl = e.target.closest(".mini-row");
+    if (!field || !rowEl) return;
     const idx = Number(rowEl.dataset.idx);
-    rowEl.querySelector(".c-name").addEventListener("input", (e) => (list[idx].test_name = e.target.value));
-    rowEl.querySelector(".c-val").addEventListener("input", (e) => (list[idx].value = e.target.value));
-    rowEl.querySelector(".c-unit").addEventListener("input", (e) => (list[idx].unit = e.target.value));
-    rowEl.querySelector(".c-range").addEventListener("input", (e) => (list[idx].reference_range = e.target.value));
-    rowEl.querySelector(".remove-row-btn").addEventListener("click", () => {
-      if (list.length > 1) list.splice(idx, 1);
-      else list[0] = { test_name: "", value: "", unit: "", reference_range: "" };
-      renderCompareRows(list, containerId);
-    });
+    const list = getList();
+    if (list[idx]) list[idx][field] = e.target.value;
+  });
+  wrap.addEventListener("click", (e) => {
+    const btn = e.target.closest(".remove-row-btn");
+    if (!btn) return;
+    const rowEl = btn.closest(".mini-row");
+    if (!rowEl) return;
+    const idx = Number(rowEl.dataset.idx);
+    const list = getList();
+    if (list.length > 1) list.splice(idx, 1);
+    else list[0] = createEmptyRow();
+    renderCompareRows(list, containerId);
   });
 }
 
 async function handleCompareFileUpload(file, targetList, containerId, labelInputId, dateInputId) {
   if (!file) return;
-  const base64DataUrl = await new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(reader.result);
-    reader.onerror = reject;
-    reader.readAsDataURL(file);
-  });
-  const res = await fetch("/api/parse-upload", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ filename: file.name, content_base64: base64DataUrl }),
-  });
-  const data = await res.json();
-  if (data.tests && data.tests.length) {
-    targetList.length = 0;
-    data.tests.forEach((item) =>
-      targetList.push({
-        test_name: item.test_name,
-        value: item.value,
-        unit: item.unit,
-        reference_range: item.reference_range,
-      })
-    );
-    $(labelInputId).value = file.name.replace(/\.[^.]+$/, "");
-    if (data.report_date && /^\d{4}-\d{2}-\d{2}$/.test(data.report_date)) {
-      $(dateInputId).value = data.report_date;
+  try {
+    const { ok, data } = await uploadReportFile(file);
+    if (ok && data.tests && data.tests.length) {
+      targetList.length = 0;
+      data.tests.forEach((item) =>
+        targetList.push({
+          test_name: item.test_name,
+          value: item.value,
+          unit: item.unit,
+          reference_range: item.reference_range,
+        })
+      );
+      $(labelInputId).value = file.name.replace(/\.[^.]+$/, "");
+      if (data.report_date && /^\d{4}-\d{2}-\d{2}$/.test(data.report_date)) {
+        $(dateInputId).value = data.report_date;
+      }
+      renderCompareRows(targetList, containerId);
+      showToast(t("loadedFileTestsToast", { count: data.tests.length, file: file.name }));
+    } else {
+      showToast(t("extractFailedToast"));
     }
-    renderCompareRows(targetList, containerId);
-    showToast(`Loaded ${data.tests.length} tests from ${file.name}.`);
-  } else {
-    showToast("Could not extract rows from that file.");
+  } catch {
+    showToast(t("extractFailedToast"));
   }
 }
 
@@ -636,87 +663,104 @@ async function runComparison() {
   const earlier = state.compareEarlier.filter((r) => r.test_name.trim() && r.value.trim());
   const recent = state.compareRecent.filter((r) => r.test_name.trim() && r.value.trim());
   if (!earlier.length || !recent.length) {
-    showToast("Please enter at least one test in both Earlier and More Recent reports.");
+    showToast(t("compareNeedBothToast"));
     return;
   }
 
-  const res = await fetch("/api/compare", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      language: state.language,
-      earlier_label: $("earlierLabelInput").value.trim() || "Earlier Report",
-      earlier_date: $("earlierDateInput").value || null,
-      earlier_tests: earlier,
-      recent_label: $("recentLabelInput").value.trim() || "More Recent Report",
-      recent_date: $("recentDateInput").value || null,
-      recent_tests: recent,
-    }),
-  });
-  if (!res.ok) {
-    showToast("Comparison failed. Check entered rows.");
-    return;
-  }
-  const data = await res.json();
-  state.compareResult = data;
+  try {
+    const res = await fetch("/api/compare", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        language: state.language,
+        earlier_label: $("earlierLabelInput").value.trim() || t("earlierHeading"),
+        earlier_date: $("earlierDateInput").value || null,
+        earlier_tests: earlier,
+        recent_label: $("recentLabelInput").value.trim() || t("recentHeading"),
+        recent_date: $("recentDateInput").value || null,
+        recent_tests: recent,
+      }),
+    });
+    if (!res.ok) {
+      showToast(t("compareFailedToast"));
+      return;
+    }
+    const data = await res.json();
+    state.compareResult = data;
 
-  $("compareOutputCard").classList.remove("hidden");
-  $("compareHeadline").textContent = data.headline;
-  $("compareTableBody").innerHTML = data.comparisons
-    .map((c) => {
-      let changeTxt = "—";
-      if (c.direction === "unit_mismatch") {
-        changeTxt = "Unit mismatch";
-      } else if (c.absolute_change != null) {
-        const sign = c.absolute_change > 0 ? "+" : "";
-        const pct = c.percent_change != null ? ` (${sign}${c.percent_change}%)` : "";
-        changeTxt = `${sign}${c.absolute_change}${pct}`;
-      }
-      return `
-        <tr>
-          <td><strong>${escapeHtml(c.display_name)}</strong><span class="cat-sub">${escapeHtml(c.category)}</span></td>
-          <td>${escapeHtml(c.earlier_value_raw)} ${escapeHtml(c.unit_earlier)}<span class="cat-sub">${escapeHtml(c.earlier_status_label)}</span></td>
-          <td>${escapeHtml(c.recent_value_raw)} ${escapeHtml(c.unit_recent)}<span class="cat-sub">${escapeHtml(c.recent_status_label)}</span></td>
-          <td class="val-cell">${escapeHtml(changeTxt)}</td>
-          <td>${escapeHtml(c.trend_summary)}</td>
-        </tr>`;
-    })
-    .join("");
+    $("compareOutputCard").classList.remove("hidden");
+    $("compareHeadline").textContent = data.headline;
+    $("compareTableBody").innerHTML = data.comparisons
+      .map((c) => {
+        let changeTxt = "—";
+        if (c.direction === "unit_mismatch") {
+          changeTxt = t("unitMismatchLabel");
+        } else if (c.absolute_change != null) {
+          const sign = c.absolute_change > 0 ? "+" : "";
+          const pct = c.percent_change != null ? ` (${sign}${c.percent_change}%)` : "";
+          changeTxt = `${sign}${c.absolute_change}${pct}`;
+        }
+        return `
+          <tr>
+            <td><strong>${escapeHtml(c.display_name)}</strong><span class="cat-sub">${escapeHtml(c.category)}</span></td>
+            <td>${escapeHtml(c.earlier_value_raw)} ${escapeHtml(c.unit_earlier)}<span class="cat-sub">${escapeHtml(c.earlier_status_label)}</span></td>
+            <td>${escapeHtml(c.recent_value_raw)} ${escapeHtml(c.unit_recent)}<span class="cat-sub">${escapeHtml(c.recent_status_label)}</span></td>
+            <td class="val-cell">${escapeHtml(changeTxt)}</td>
+            <td>${escapeHtml(c.trend_summary)}</td>
+          </tr>`;
+      })
+      .join("");
 
-  const unmatchedParts = [];
-  if (data.unmatched_earlier.length) unmatchedParts.push(`Only in earlier report: ${data.unmatched_earlier.join(", ")}`);
-  if (data.unmatched_recent.length) unmatchedParts.push(`Only in recent report: ${data.unmatched_recent.join(", ")}`);
-  $("compareUnmatchedBox").textContent = unmatchedParts.join(" | ");
+    const unmatchedParts = [];
+    if (data.unmatched_earlier.length) {
+      unmatchedParts.push(`${t("onlyInEarlier")} ${data.unmatched_earlier.join(", ")}`);
+    }
+    if (data.unmatched_recent.length) {
+      unmatchedParts.push(`${t("onlyInRecent")} ${data.unmatched_recent.join(", ")}`);
+    }
+    $("compareUnmatchedBox").textContent = unmatchedParts.join(" | ");
 
-  if (data.comparison_questions.length) {
-    $("compareQuestionsBox").innerHTML = `
-      <h4>Questions to Ask About These Trends</h4>
-      <ul class="factors-list">${data.comparison_questions.map((q) => `<li>${escapeHtml(q)}</li>`).join("")}</ul>
-    `;
-  } else {
-    $("compareQuestionsBox").innerHTML = "";
+    if (data.comparison_questions.length) {
+      $("compareQuestionsBox").innerHTML = `
+        <h4>${escapeHtml(t("compareQuestionsTitle"))}</h4>
+        <ul class="factors-list">${data.comparison_questions.map((q) => `<li>${escapeHtml(q)}</li>`).join("")}</ul>
+      `;
+    } else {
+      $("compareQuestionsBox").innerHTML = "";
+    }
+    announceSr(t("compareReadySr", { headline: data.headline }));
+  } catch {
+    showToast(t("compareFailedToast"));
   }
 }
 
-// --- Privacy Wipe ---
+// --- Privacy Modal Focus Management & Wipe ---
+let lastFocusedBeforeModal = null;
+
+function openPrivacyModal() {
+  lastFocusedBeforeModal = document.activeElement;
+  const modal = $("privacyModal");
+  modal.classList.remove("hidden");
+  $("closePrivacyBtn").focus();
+}
+
+function closePrivacyModal() {
+  const modal = $("privacyModal");
+  if (modal.classList.contains("hidden")) return;
+  modal.classList.add("hidden");
+  if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === "function") {
+    lastFocusedBeforeModal.focus();
+  }
+}
+
 async function wipeAllData() {
   stopSpeech();
-  state.rows = [
-    { test_name: "", value: "", unit: "", reference_range: "" },
-    { test_name: "", value: "", unit: "", reference_range: "" },
-    { test_name: "", value: "", unit: "", reference_range: "" },
-  ];
+  state.rows = createEmptyRows(3);
   state.analysis = null;
   state.checkedQuestions = new Set();
   state.customQuestions = [];
-  state.compareEarlier = [
-    { test_name: "", value: "", unit: "", reference_range: "" },
-    { test_name: "", value: "", unit: "", reference_range: "" },
-  ];
-  state.compareRecent = [
-    { test_name: "", value: "", unit: "", reference_range: "" },
-    { test_name: "", value: "", unit: "", reference_range: "" },
-  ];
+  state.compareEarlier = createEmptyRows(2);
+  state.compareRecent = createEmptyRows(2);
   state.compareResult = null;
 
   $("fileInput").value = "";
@@ -742,15 +786,27 @@ async function wipeAllData() {
   renderAnalysis();
   renderCompareRows(state.compareEarlier, "earlierRowsWrap");
   renderCompareRows(state.compareRecent, "recentRowsWrap");
-  $("privacyModal").classList.add("hidden");
+  closePrivacyModal();
   switchTab("input");
   showToast(t("wipedToast"));
 }
 
 // --- Initialization ---
 function initEvents() {
-  document.querySelectorAll(".tab-btn").forEach((btn) => {
+  const tabBtns = Array.from(document.querySelectorAll(".tab-btn"));
+  tabBtns.forEach((btn, idx) => {
     btn.addEventListener("click", () => switchTab(btn.dataset.tab));
+    btn.addEventListener("keydown", (e) => {
+      let nextIdx = null;
+      if (e.key === "ArrowRight") nextIdx = (idx + 1) % tabBtns.length;
+      else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tabBtns.length) % tabBtns.length;
+      else if (e.key === "Home") nextIdx = 0;
+      else if (e.key === "End") nextIdx = tabBtns.length - 1;
+      if (nextIdx !== null) {
+        e.preventDefault();
+        switchTab(tabBtns[nextIdx].dataset.tab, { focusTab: true });
+      }
+    });
   });
 
   document.querySelectorAll(".lang-btn").forEach((btn) => {
@@ -787,9 +843,13 @@ function initEvents() {
 
   $("togglePasteBtn").addEventListener("click", (e) => {
     e.stopPropagation();
-    $("pasteAreaWrap").classList.toggle("hidden");
+    const wrap = $("pasteAreaWrap");
+    const isHidden = wrap.classList.toggle("hidden");
+    e.currentTarget.setAttribute("aria-expanded", String(!isHidden));
   });
-  $("extractTextBtn").addEventListener("click", handleExtractPastedText);
+  $("extractTextBtn").addEventListener("click", (e) =>
+    withButtonBusy(e.currentTarget, handleExtractPastedText)
+  );
 
   document.querySelectorAll("[data-sample]").forEach((btn) => {
     btn.addEventListener("click", () => loadSamplePreset(btn.dataset.sample));
@@ -810,44 +870,104 @@ function initEvents() {
   });
   $("removePreviewBtn").addEventListener("click", () => updateImagePreview(null));
 
-  // Entry table controls
+  // Entry table delegation & controls
+  const entryBody = $("entryTableBody");
+  entryBody.addEventListener("input", (e) => {
+    const field = e.target.dataset?.field;
+    const tr = e.target.closest("tr");
+    if (!field || !tr) return;
+    const idx = Number(tr.dataset.row);
+    if (state.rows[idx]) state.rows[idx][field] = e.target.value;
+  });
+  entryBody.addEventListener("change", (e) => {
+    if (!e.target.classList.contains("inp-name")) return;
+    const tr = e.target.closest("tr");
+    if (!tr) return;
+    const idx = Number(tr.dataset.row);
+    const match = state.catalogByName.get(e.target.value.trim().toLowerCase());
+    const unitEl = tr.querySelector(".inp-unit");
+    if (match && unitEl && !unitEl.value.trim()) {
+      unitEl.value = match.default_unit;
+      state.rows[idx].unit = match.default_unit;
+    }
+  });
+  entryBody.addEventListener("click", (e) => {
+    const btn = e.target.closest(".remove-row-btn");
+    if (!btn) return;
+    const tr = btn.closest("tr");
+    if (!tr) return;
+    const idx = Number(tr.dataset.row);
+    if (state.rows.length <= 1) {
+      state.rows[0] = createEmptyRow();
+    } else {
+      state.rows.splice(idx, 1);
+    }
+    renderEntryTable();
+  });
+
   $("addRowBtn").addEventListener("click", () => {
-    state.rows.push({ test_name: "", value: "", unit: "", reference_range: "" });
+    state.rows.push(createEmptyRow());
     renderEntryTable();
   });
   $("clearRowsBtn").addEventListener("click", () => {
-    state.rows = [{ test_name: "", value: "", unit: "", reference_range: "" }];
+    state.rows = createEmptyRows(1);
     renderEntryTable();
   });
-  $("explainBtn").addEventListener("click", () => runAnalysis({ switchToTab: true }));
+  $("explainBtn").addEventListener("click", (e) =>
+    withButtonBusy(e.currentTarget, () => runAnalysis({ switchToTab: true }))
+  );
 
-  // Results toolbar
+  // Results toolbar & delegated card/question events
   document.querySelectorAll(".filter-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       state.activeFilter = btn.dataset.filter;
-      document.querySelectorAll(".filter-btn").forEach((b) => b.classList.toggle("active", b === btn));
-      renderAnalysis();
+      document.querySelectorAll(".filter-btn").forEach((b) => {
+        const active = b === btn;
+        b.classList.toggle("active", active);
+        b.setAttribute("aria-pressed", String(active));
+      });
+      renderFilteredResults();
     });
   });
-  $("resultSearchInput").addEventListener("input", (e) => {
-    state.searchQuery = e.target.value;
-    renderAnalysis();
+
+  const debouncedSearch = debounce((val) => {
+    state.searchQuery = val;
+    renderFilteredResults();
+  }, 150);
+  $("resultSearchInput").addEventListener("input", (e) => debouncedSearch(e.target.value));
+
+  $("explanationsGrid").addEventListener("click", (e) => {
+    const btn = e.target.closest(".speak-card-btn");
+    if (!btn || !state.analysis) return;
+    const item = state.analysis.results.find((x) => x.id === btn.dataset.testId);
+    if (item) {
+      speakText(`${item.display_name}. ${item.value_raw} ${item.unit}. ${item.what_it_measures} ${item.range_context}`);
+    }
   });
+
+  $("questionsList").addEventListener("change", (e) => {
+    if (e.target.type !== "checkbox") return;
+    const qText = e.target.dataset.q;
+    if (!qText) return;
+    if (e.target.checked) state.checkedQuestions.add(qText);
+    else state.checkedQuestions.delete(qText);
+  });
+
   $("listenSummaryBtn").addEventListener("click", () => {
     if (!state.analysis) return;
     speakText(`${state.analysis.summary_headline}. ${state.analysis.summary_details}`);
   });
   $("ttsStopBtn").addEventListener("click", stopSpeech);
-  $("exportPdfBtn").addEventListener("click", downloadPdfSummary);
+  $("exportPdfBtn").addEventListener("click", (e) => withButtonBusy(e.currentTarget, downloadPdfSummary));
   $("printBtn").addEventListener("click", () => window.print());
   $("copySummaryBtn").addEventListener("click", () => {
     if (!state.analysis) return;
     const lines = [
-      `${state.analysis.report_title} (${state.analysis.report_date || "No date"})`,
+      `${state.analysis.report_title} (${state.analysis.report_date || t("noDate")})`,
       state.analysis.summary_headline,
       "",
       ...state.analysis.results.map(
-        (r) => `- ${r.display_name}: ${r.value_raw} ${r.unit} [Range: ${r.reference_range_raw || "N/A"}] -> ${r.status_label}`
+        (r) => `- ${r.display_name}: ${r.value_raw} ${r.unit} [Range: ${r.reference_range_raw || t("notListed")}] -> ${r.status_label}`
       ),
       "",
       state.analysis.disclaimer,
@@ -867,13 +987,16 @@ function initEvents() {
   $("copyQuestionsBtn").addEventListener("click", () => {
     const chosen = Array.from(state.checkedQuestions);
     if (!chosen.length) {
-      showToast("Check at least one question to copy.");
+      showToast(t("checkQuestionToast"));
       return;
     }
     copyTextToClipboard(chosen.map((q, i) => `${i + 1}. ${q}`).join("\n"));
   });
 
-  // Compare tab
+  // Compare tab delegation & controls
+  bindCompareListDelegation("earlierRowsWrap", () => state.compareEarlier);
+  bindCompareListDelegation("recentRowsWrap", () => state.compareRecent);
+
   $("loadCompareSampleBtn").addEventListener("click", () => {
     const pair = state.samples.comparison_pair;
     if (!pair) return;
@@ -890,21 +1013,21 @@ function initEvents() {
   $("copyTab1ToRecentBtn").addEventListener("click", () => {
     const valid = state.rows.filter((r) => r.test_name.trim() && r.value.trim());
     if (!valid.length) {
-      showToast("Tab 1 has no filled rows yet.");
+      showToast(t("copyTab1MissingToast"));
       return;
     }
     state.compareRecent = valid.map((x) => ({ ...x }));
-    $("recentLabelInput").value = $("reportTitleInput").value || "More Recent Report";
+    $("recentLabelInput").value = $("reportTitleInput").value || t("recentHeading");
     $("recentDateInput").value = $("reportDateInput").value || "";
     renderCompareRows(state.compareRecent, "recentRowsWrap");
-    showToast("Copied Tab 1 tests into More Recent Report.");
+    showToast(t("copyTab1DoneToast"));
   });
   $("addEarlierRowBtn").addEventListener("click", () => {
-    state.compareEarlier.push({ test_name: "", value: "", unit: "", reference_range: "" });
+    state.compareEarlier.push(createEmptyRow());
     renderCompareRows(state.compareEarlier, "earlierRowsWrap");
   });
   $("addRecentRowBtn").addEventListener("click", () => {
-    state.compareRecent.push({ test_name: "", value: "", unit: "", reference_range: "" });
+    state.compareRecent.push(createEmptyRow());
     renderCompareRows(state.compareRecent, "recentRowsWrap");
   });
   $("compareUploadEarlier").addEventListener("change", (e) => {
@@ -917,13 +1040,33 @@ function initEvents() {
       handleCompareFileUpload(e.target.files[0], state.compareRecent, "recentRowsWrap", "recentLabelInput", "recentDateInput");
     }
   });
-  $("runCompareBtn").addEventListener("click", runComparison);
+  $("runCompareBtn").addEventListener("click", (e) => withButtonBusy(e.currentTarget, runComparison));
 
-  // Privacy Modal & Wipe
-  $("privacyOpenBtn").addEventListener("click", () => $("privacyModal").classList.remove("hidden"));
-  $("closePrivacyBtn").addEventListener("click", () => $("privacyModal").classList.add("hidden"));
-  $("privacyModal").addEventListener("click", (e) => {
-    if (e.target === $("privacyModal")) $("privacyModal").classList.add("hidden");
+  // Privacy Modal (Escape + Focus Trap) & Wipe
+  const privacyModal = $("privacyModal");
+  $("privacyOpenBtn").addEventListener("click", openPrivacyModal);
+  $("closePrivacyBtn").addEventListener("click", closePrivacyModal);
+  privacyModal.addEventListener("click", (e) => {
+    if (e.target === privacyModal) closePrivacyModal();
+  });
+  privacyModal.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      closePrivacyModal();
+      return;
+    }
+    if (e.key === "Tab") {
+      const focusables = privacyModal.querySelectorAll("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])");
+      if (!focusables.length) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    }
   });
   $("deleteAllBtn").addEventListener("click", wipeAllData);
   $("modalWipeBtn").addEventListener("click", wipeAllData);
