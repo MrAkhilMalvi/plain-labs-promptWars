@@ -244,26 +244,32 @@ def parse_report_text(raw_text: str) -> Tuple[List[LabTestInput], Optional[str]]
 
 
 def _extract_pdf_text_ephemeral(pdf_bytes: bytes) -> str:
-    """Extract text from PDF bytes using pdftotext inside a self-deleting temp dir."""
-    if not shutil.which("pdftotext"):
+    """Extract text from PDF bytes using pdftotext or in-memory pypdf fallback."""
+    if shutil.which("pdftotext"):
+        with tempfile.TemporaryDirectory(prefix="plainlabs_ephemeral_") as tmpdir:
+            pdf_path = os.path.join(tmpdir, "report.pdf")
+            with open(pdf_path, "wb") as fh:
+                fh.write(pdf_bytes)
+            proc = subprocess.run(
+                ["pdftotext", "-layout", pdf_path, "-"],
+                capture_output=True,
+                text=True,
+                timeout=15,
+                check=False,
+            )
+            with open(pdf_path, "wb") as fh:
+                fh.write(b"\x00" * min(len(pdf_bytes), 4096))
+            if proc.returncode == 0 and (proc.stdout or "").strip():
+                return proc.stdout
+
+    try:
+        from pypdf import PdfReader
+
+        reader = PdfReader(io.BytesIO(pdf_bytes))
+        pages = [page.extract_text() or "" for page in reader.pages]
+        return "\n".join(pages)
+    except Exception:
         return ""
-    with tempfile.TemporaryDirectory(prefix="plainlabs_ephemeral_") as tmpdir:
-        pdf_path = os.path.join(tmpdir, "report.pdf")
-        with open(pdf_path, "wb") as fh:
-            fh.write(pdf_bytes)
-        proc = subprocess.run(
-            ["pdftotext", "-layout", pdf_path, "-"],
-            capture_output=True,
-            text=True,
-            timeout=15,
-            check=False,
-        )
-        # Immediately overwrite before dir cleanup as extra hygiene
-        with open(pdf_path, "wb") as fh:
-            fh.write(b"\x00" * min(len(pdf_bytes), 4096))
-        if proc.returncode == 0:
-            return proc.stdout or ""
-    return ""
 
 
 def _extract_image_ocr_ephemeral(image_bytes: bytes, ext: str) -> Tuple[str, Optional[str]]:
